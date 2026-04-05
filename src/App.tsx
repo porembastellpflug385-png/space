@@ -1,31 +1,25 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
-import type { ChangeEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import {
-  ArrowRight,
-  Blocks,
+  AlertCircle,
   Bot,
-  BriefcaseBusiness,
   Building2,
   CheckCircle2,
-  ChevronRight,
+  CircleDot,
   ClipboardCheck,
-  Compass,
+  FileSpreadsheet,
   Film,
-  FolderKanban,
-  House,
-  Image,
+  GalleryVerticalEnd,
   Layers3,
-  MapPinned,
-  MessageSquareQuote,
+  Mic,
+  PauseCircle,
   Plus,
-  RefreshCw,
-  Ruler,
+  Radar,
+  ScanSearch,
   Send,
   ShieldCheck,
   Sparkles,
-  Store,
-  SwatchBook,
-  UploadCloud,
+  SquarePen,
   WandSparkles,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -52,10 +46,7 @@ import type {
   DeliverableAsset,
   ExecutionTask,
   FeedbackItem,
-  MasterPreset,
-  ModelAssignment,
   PlanOption,
-  ProjectFilter,
   ProjectStatus,
   ReviewStatus,
   WorkflowStep,
@@ -65,32 +56,35 @@ import type {
 const STAGE_ORDER: ProjectStatus[] = ['intake', 'plan', 'execution', 'review', 'delivery', 'feedback', 'revision'];
 
 const STAGE_LABELS: Record<ProjectStatus, string> = {
-  intake: 'Intake',
-  plan: 'Plan Studio',
-  execution: 'Execution',
-  review: 'Internal Review',
-  delivery: 'Delivery Center',
-  feedback: 'Feedback Center',
-  revision: 'Revision',
+  intake: '逆向勘测',
+  plan: '节点图纸',
+  execution: '参数建模',
+  review: '造价算量',
+  delivery: '物理合规',
+  feedback: '沉浸提案',
+  revision: '反馈闭环',
 };
 
-const STAGE_ICONS: Record<ProjectStatus, LucideIcon> = {
-  intake: UploadCloud,
-  plan: SwatchBook,
-  execution: Layers3,
-  review: ClipboardCheck,
-  delivery: Send,
-  feedback: MessageSquareQuote,
-  revision: RefreshCw,
+const STAGE_META: Record<ProjectStatus, { title: string; icon: LucideIcon; hint: string }> = {
+  intake: { title: '逆向勘测', icon: Radar, hint: '采集平面图、现场图像与约束' },
+  plan: { title: '节点图纸', icon: SquarePen, hint: '生成售前风格小样与结构方向' },
+  execution: { title: '参数建模', icon: Layers3, hint: '联动渲染、视频、预算与执行链路' },
+  review: { title: '造价算量', icon: FileSpreadsheet, hint: '内部复核与成本合理性门槛' },
+  delivery: { title: '物理合规', icon: ShieldCheck, hint: '可交付版资产、报告与风险提示' },
+  feedback: { title: '沉浸提案', icon: GalleryVerticalEnd, hint: '客户端可读版展示与批注回流' },
+  revision: { title: '反馈闭环', icon: WandSparkles, hint: '基于反馈形成 revision plan 并回流' },
 };
 
-const FILTERS: Array<{ key: ProjectFilter; label: string }> = [
-  { key: 'all', label: '全部项目' },
-  { key: 'intake', label: '售前中' },
-  { key: 'execution', label: '执行中' },
-  { key: 'feedback', label: '待反馈' },
-  { key: 'delivery', label: '已交付' },
-];
+const NODE_MATRIX = [
+  { key: 'intake', title: '现场勘测专家', subtitle: '采集 / 解析 / 建档' },
+  { key: 'plan', title: '节点流架构师', subtitle: '风格 / 路线 / 小样' },
+  { key: 'execution', title: 'ControlNet 总监', subtitle: '渲染 / 视频 / 联动' },
+  { key: 'review', title: '造价算量师', subtitle: '预算 / BOM / 利润' },
+  { key: 'delivery', title: '结构审查官', subtitle: '风险 / 合规 / 交付' },
+  { key: 'feedback', title: '客户提案总监', subtitle: '提案 / 批注 / 转化' },
+] as const;
+
+const SIDEBAR_STAGES: ProjectStatus[] = ['intake', 'plan', 'execution', 'review', 'delivery', 'feedback'];
 
 function cn(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(' ');
@@ -104,106 +98,122 @@ function formatMoney(value: number) {
   }).format(value);
 }
 
-function formatBudgetRange(project: WorkspaceProject['project']) {
-  return `${formatMoney(project.budgetRange.min)} - ${formatMoney(project.budgetRange.max)}`;
+function computeEstimatedBom(workspace: WorkspaceProject) {
+  const avgBudget = (workspace.project.budgetRange.min + workspace.project.budgetRange.max) / 2;
+  const taskDoneCount = workspace.executionPlan?.tasks.filter((task) => task.status === 'done').length ?? 0;
+  if (taskDoneCount === 0) return 0;
+  const revisionDelta = workspace.revisionPlans[0]?.budgetDelta ?? 0;
+  return Math.round(avgBudget * 0.88 + revisionDelta);
 }
 
-function stageStatusLabel(status: WorkflowStep['status']) {
-  return {
-    locked: '未解锁',
-    ready: '待启动',
-    active: '进行中',
-    done: '已完成',
-    changes_requested: '被打回',
-  }[status];
+function computeProjectedMargin(workspace: WorkspaceProject) {
+  const hardCap = workspace.project.budgetRange.max;
+  const estimated = computeEstimatedBom(workspace);
+  return Math.max(hardCap - estimated, 0);
 }
 
-function stageStatusClass(status: WorkflowStep['status']) {
-  return {
-    locked: 'border-stone-200 bg-stone-100 text-stone-500',
-    ready: 'border-[#d9c5ac] bg-[#f6eee5] text-[#8c6239]',
-    active: 'border-[#8c6239]/35 bg-[#8c6239]/10 text-[#6f4d2c]',
-    done: 'border-[#5f7e55]/25 bg-[#5f7e55]/10 text-[#47603f]',
-    changes_requested: 'border-rose-200 bg-rose-50 text-rose-700',
-  }[status];
+function computeSpend(workspace: WorkspaceProject) {
+  const apiCalls = workspace.apiJournal.length * 1.35;
+  const mediaCalls = workspace.deliverables.filter((item) => item.previewUrl).length * 2.1;
+  return apiCalls + mediaCalls;
 }
 
 function reviewStatusLabel(status: ReviewStatus) {
   return {
-    not_started: '未开始',
-    in_review: '审阅中',
-    approved: '已批准',
-    changes_requested: '待修改',
+    not_started: 'NOT STARTED',
+    in_review: 'IN REVIEW',
+    approved: 'APPROVED',
+    changes_requested: 'REWORK',
   }[status];
 }
 
-function reviewStatusClass(status: ReviewStatus) {
-  return {
-    not_started: 'text-stone-500',
-    in_review: 'text-[#8c6239]',
-    approved: 'text-[#47603f]',
-    changes_requested: 'text-rose-700',
-  }[status];
+function workflowChip(step?: WorkflowStep) {
+  if (!step) return { label: 'IDLE', className: 'border-white/10 bg-white/5 text-[#c7b8a6]' };
+
+  if (step.status === 'changes_requested' || step.reviewStatus === 'changes_requested') {
+    return { label: 'REWORK', className: 'border-rose-300/30 bg-rose-500/10 text-rose-200' };
+  }
+  if (step.status === 'done' || step.reviewStatus === 'approved') {
+    return { label: 'SYNCED', className: 'border-[#9ec1a4]/30 bg-[#9ec1a4]/10 text-[#cfe8d4]' };
+  }
+  if (step.status === 'active' || step.reviewStatus === 'in_review') {
+    return { label: 'WORKING', className: 'border-[#c79b61]/30 bg-[#c79b61]/10 text-[#f3d7b3]' };
+  }
+  if (step.status === 'ready') {
+    return { label: 'READY', className: 'border-white/10 bg-white/5 text-[#d8c8b5]' };
+  }
+  return { label: 'IDLE', className: 'border-white/10 bg-white/5 text-[#c7b8a6]' };
 }
 
-function taskStatusLabel(status: ExecutionTask['status']) {
-  return {
-    pending: '待跑',
-    running: '处理中',
-    done: '已完成',
-    blocked: '不适用',
-  }[status];
+function taskChip(task?: ExecutionTask) {
+  if (!task) return { label: 'IDLE', className: 'border-stone-200 bg-stone-50 text-stone-500' };
+  if (task.status === 'blocked') return { label: 'N/A', className: 'border-stone-200 bg-stone-50 text-stone-400' };
+  if (task.status === 'done') return { label: 'SYNCED', className: 'border-[#cfe2d1] bg-[#edf6ee] text-[#4c6851]' };
+  if (task.status === 'running') return { label: 'WORKING', className: 'border-[#e7cfb5] bg-[#fbf1e5] text-[#986d42]' };
+  return { label: 'IDLE', className: 'border-stone-200 bg-stone-50 text-stone-500' };
 }
 
-function deliverableStatusLabel(status: DeliverableAsset['reviewStatus']) {
-  return {
-    draft: '草稿',
-    internal_review: '内部复核中',
-    approved: '内部通过',
-    client_visible: '客户可见',
-  }[status];
+function stageFromNodeKey(key: (typeof NODE_MATRIX)[number]['key']): ProjectStatus {
+  return key;
 }
 
-function feedbackStatusLabel(status: FeedbackItem['status']) {
-  return {
-    open: '待处理',
-    triaged: '已归类',
-    planned: '已纳入计划',
-    resolved: '已解决',
-  }[status];
+function normalizeSidebarStage(stage: ProjectStatus) {
+  if (stage === 'revision') return 'feedback';
+  return stage;
 }
 
-function getCurrentOwner(step?: WorkflowStep) {
-  return step ? `${step.owner} / ${step.reviewer}` : '等待分派';
+function getDirectorMessage(workspace: WorkspaceProject, activeStage: ProjectStatus) {
+  const step = workspace.workflowSteps.find((item) => item.key === activeStage);
+  const approvedStyle = workspace.styleDirections.find((item) => item.id === workspace.approvedStyleDirectionId);
+
+  if (activeStage === 'plan' && workspace.planOptions.length === 0) {
+    return 'Boss，当前项目还没进入售前 style MVP 对齐。建议先把平面图、现场资料与风格参考补齐，再生成 3 套可签单的小样方向。';
+  }
+
+  if (activeStage === 'execution' && !workspace.executionPlan) {
+    return `Boss，风格基线还没锁死。建议先确认 ${approvedStyle?.title ?? '一个明确的方向'}，否则渲染、视频和预算会同时漂移。`;
+  }
+
+  if (activeStage === 'feedback' && workspace.feedbackItems.length > 0) {
+    return 'Boss，客户反馈已经形成结构化批注。下一步不应该一句一句改，而是先归并影响范围，再生成 revision plan。';
+  }
+
+  return `Boss，无界空间设计已经接入「${step?.owner ?? '主控链路'}」，当前重点是：${step?.summary ?? '推进当前节点并保持预算、风格与交付口径一致。'}`;
 }
 
-function getBudgetSignal(workspace: WorkspaceProject) {
-  const delta = workspace.revisionPlans[0]?.budgetDelta ?? 0;
-  if (delta > 15000) return '预算波动偏高';
-  if (delta > 0) return '预算轻微上浮';
-  return '预算基本稳定';
-}
-
-function findSelectedPlanOption(workspace: WorkspaceProject, optionId: string | null) {
-  return workspace.planOptions.find((option) => option.id === optionId) ?? workspace.planOptions[0];
+function getActionLabel(workspace: WorkspaceProject, activeStage: ProjectStatus) {
+  switch (activeStage) {
+    case 'intake':
+      return '启动生态引擎';
+    case 'plan':
+      return workspace.planOptions.length === 0 ? '生成风格小样' : '确认方向并推进';
+    case 'execution':
+      return workspace.executionPlan ? '推进当前板块' : '启动执行工作区';
+    case 'review':
+      return '通过内部复核';
+    case 'delivery':
+      return '刷新客户交付包';
+    case 'feedback':
+      return '导入客户反馈';
+    case 'revision':
+      return workspace.revisionPlans.some((item) => item.status === 'draft') ? '应用修订计划' : '生成修订计划';
+    default:
+      return '启动生态引擎';
+  }
 }
 
 function App() {
   const initialWorkspaces = useMemo(() => createInitialWorkspaces(), []);
   const [workspaces, setWorkspaces] = useState<WorkspaceProject[]>(initialWorkspaces);
   const [selectedProjectId, setSelectedProjectId] = useState(initialWorkspaces[0]?.project.id ?? '');
-  const [projectFilter, setProjectFilter] = useState<ProjectFilter>('all');
   const [activeStage, setActiveStage] = useState<ProjectStatus>(initialWorkspaces[0]?.project.status ?? 'intake');
   const [selectedPlanOptionId, setSelectedPlanOptionId] = useState<string | null>(initialWorkspaces[0]?.planOptions[0]?.id ?? null);
+  const [commandDraft, setCommandDraft] = useState(initialWorkspaces[0]?.project.brief ?? '');
+  const [directorDraft, setDirectorDraft] = useState('');
+  const [pipelineHalted, setPipelineHalted] = useState(false);
+  const [banner, setBanner] = useState('已恢复原始 UI 骨架，当前在原布局中串接商业化 workflow。');
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
-  const [banner, setBanner] = useState('商业化 v1 工作区已就绪，先在售前阶段确认风格基线，再推进执行与交付。');
   const [isPending, startTransition] = useTransition();
-
-  const visibleWorkspaces = useMemo(() => (
-    projectFilter === 'all'
-      ? workspaces
-      : workspaces.filter((workspace) => workspace.project.status === projectFilter)
-  ), [projectFilter, workspaces]);
 
   const selectedWorkspace = useMemo(() => (
     workspaces.find((workspace) => workspace.project.id === selectedProjectId) ?? workspaces[0]
@@ -212,22 +222,14 @@ function App() {
   useEffect(() => {
     if (!selectedWorkspace) return;
     setActiveStage(selectedWorkspace.project.status);
+    setCommandDraft(selectedWorkspace.project.brief);
+    setSelectedPlanOptionId(selectedWorkspace.planOptions[0]?.id ?? null);
   }, [selectedWorkspace?.project.id]);
 
-  useEffect(() => {
-    if (!selectedWorkspace) return;
-    const fallbackOption = selectedWorkspace.planOptions[0]?.id ?? null;
-    const exists = selectedWorkspace.planOptions.some((option) => option.id === selectedPlanOptionId);
-    if (!exists) {
-      setSelectedPlanOptionId(fallbackOption);
-    }
-  }, [selectedPlanOptionId, selectedWorkspace]);
-
   const currentStep = selectedWorkspace?.workflowSteps.find((step) => step.key === activeStage);
-  const approvedStyle = selectedWorkspace?.styleDirections.find((direction) => direction.id === selectedWorkspace.approvedStyleDirectionId);
+  const approvedStyle = selectedWorkspace?.styleDirections.find((item) => item.id === selectedWorkspace.approvedStyleDirectionId);
+  const selectedPlanOption = selectedWorkspace?.planOptions.find((item) => item.id === selectedPlanOptionId) ?? selectedWorkspace?.planOptions[0];
   const selectedMasterPreset = MASTER_PRESETS.find((item) => item.id === selectedWorkspace?.masterMode.selectedPresetId);
-  const pendingFeedback = selectedWorkspace?.feedbackItems.filter((item) => item.status !== 'resolved').length ?? 0;
-  const visibleDeliverables = selectedWorkspace?.deliverables.filter((item) => item.clientVisible).length ?? 0;
 
   function replaceWorkspace(updated: WorkspaceProject) {
     setWorkspaces((previous) => previous.map((workspace) => (
@@ -235,1416 +237,761 @@ function App() {
     )));
   }
 
-  function mutateSelectedWorkspace(updater: (workspace: WorkspaceProject) => WorkspaceProject) {
+  async function runMutation(label: string, runner: (workspace: WorkspaceProject) => Promise<{ workspace: WorkspaceProject; response: { message: string } }>, workspaceOverride?: WorkspaceProject) {
     if (!selectedWorkspace) return;
-    const updated = updater(selectedWorkspace);
-    replaceWorkspace(updated);
-  }
+    if (pipelineHalted) {
+      setBanner('Pipeline 当前处于暂停状态，恢复后才能继续推进。');
+      return;
+    }
 
-  async function runMutation(label: string, runner: (workspace: WorkspaceProject) => Promise<{ workspace: WorkspaceProject; response: { message: string } }>) {
-    if (!selectedWorkspace) return;
+    const target = workspaceOverride ?? selectedWorkspace;
     setBusyLabel(label);
-    const currentProjectId = selectedWorkspace.project.id;
     try {
-      const result = await runner(selectedWorkspace);
+      const result = await runner(target);
       startTransition(() => {
         replaceWorkspace(result.workspace);
         setBanner(result.response.message);
         setActiveStage(result.workspace.project.status);
-        if (currentProjectId === result.workspace.project.id) {
-          const nextOptionId = result.workspace.planOptions[0]?.id ?? null;
-          if (nextOptionId && !result.workspace.planOptions.some((option) => option.id === selectedPlanOptionId)) {
-            setSelectedPlanOptionId(nextOptionId);
-          }
-        }
+        setSelectedPlanOptionId(result.workspace.planOptions[0]?.id ?? null);
       });
     } finally {
       setBusyLabel(null);
     }
   }
 
-  function handleTextChange(field: 'name' | 'brief', value: string) {
-    mutateSelectedWorkspace((workspace) => {
-      const next = structuredClone(workspace) as WorkspaceProject;
-      if (field === 'name') next.project.name = value;
-      if (field === 'brief') next.project.brief = value;
-      return next;
-    });
+  function patchCurrentWorkspace(patcher: (workspace: WorkspaceProject) => WorkspaceProject) {
+    if (!selectedWorkspace) return;
+    replaceWorkspace(patcher(selectedWorkspace));
   }
 
-  function handleClientChange(value: string) {
-    mutateSelectedWorkspace((workspace) => {
-      const next = structuredClone(workspace) as WorkspaceProject;
-      next.project.clientProfile.name = value;
-      return next;
-    });
+  function workspaceWithCommandBrief() {
+    const cloned = structuredClone(selectedWorkspace) as WorkspaceProject;
+    cloned.project.brief = commandDraft.trim() || cloned.project.brief;
+    return cloned;
   }
 
-  function handleSelectChange(field: 'projectType' | 'scope', value: string) {
-    mutateSelectedWorkspace((workspace) => {
-      const next = structuredClone(workspace) as WorkspaceProject;
-      if (field === 'projectType') next.project.projectType = value as WorkspaceProject['project']['projectType'];
-      if (field === 'scope') next.project.scope = value as WorkspaceProject['project']['scope'];
-      return next;
-    });
-  }
-
-  function handleSiteChange(field: 'city' | 'district' | 'areaSqm' | 'timelineGoal', value: string) {
-    mutateSelectedWorkspace((workspace) => {
-      const next = structuredClone(workspace) as WorkspaceProject;
-      if (field === 'areaSqm') {
-        const numeric = Number(value) || 0;
-        next.project.siteInfo.areaSqm = numeric;
-        next.project.siteInfo.areaLabel = `${numeric}m²`;
-      } else if (field === 'timelineGoal') {
-        next.project.siteInfo.timelineGoal = value;
-      } else {
-        next.project.siteInfo[field] = value;
-      }
-      return next;
-    });
-  }
-
-  function handleBudgetChange(field: 'min' | 'max', value: string) {
-    mutateSelectedWorkspace((workspace) => {
-      const next = structuredClone(workspace) as WorkspaceProject;
-      next.project.budgetRange[field] = Number(value) || 0;
-      return next;
-    });
-  }
-
-  function handlePriorityChange(index: number, value: string) {
-    mutateSelectedWorkspace((workspace) => {
-      const next = structuredClone(workspace) as WorkspaceProject;
-      next.project.clientProfile.priorities[index] = value;
-      return next;
-    });
-  }
-
-  function renderStagePrimaryAction() {
-    if (!selectedWorkspace || !currentStep) return null;
-
-    const disabled = isPending || Boolean(busyLabel) || currentStep.status === 'locked';
-    const baseClass = 'inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold transition';
+  async function handlePrimaryAction() {
+    if (!selectedWorkspace) return;
+    const base = workspaceWithCommandBrief();
 
     switch (activeStage) {
       case 'intake':
-        return (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => runMutation('解析项目包', analyzeIntake)}
-            className={cn(baseClass, disabled ? 'cursor-not-allowed bg-stone-200 text-stone-500' : 'bg-[#8c6239] text-white hover:bg-[#744f2f]')}
-          >
-            <UploadCloud className="h-4 w-4" />
-            {busyLabel === '解析项目包' ? '正在解析' : '解析项目包'}
-          </button>
-        );
+        await runMutation('解析项目包', analyzeIntake, base);
+        return;
       case 'plan':
-        if (selectedWorkspace.planOptions.length === 0) {
-          return (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => runMutation('生成风格小样', generatePlan)}
-              className={cn(baseClass, disabled ? 'cursor-not-allowed bg-stone-200 text-stone-500' : 'bg-[#8c6239] text-white hover:bg-[#744f2f]')}
-            >
-              <Sparkles className="h-4 w-4" />
-              {busyLabel === '生成风格小样' ? '正在生成' : '生成 3 套风格小样'}
-            </button>
-          );
+        if (base.planOptions.length === 0) {
+          await runMutation('生成风格小样', generatePlan, base);
+          return;
         }
-        return (
-          <button
-            type="button"
-            disabled={disabled || !selectedPlanOptionId}
-            onClick={() => selectedPlanOptionId && runMutation('确认风格基线', (workspace) => selectPlanOption(workspace, selectedPlanOptionId))}
-            className={cn(baseClass, disabled ? 'cursor-not-allowed bg-stone-200 text-stone-500' : 'bg-[#8c6239] text-white hover:bg-[#744f2f]')}
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            确认当前风格方向
-          </button>
-        );
+        if (selectedPlanOptionId) {
+          await runMutation('确认风格方向', (workspace) => selectPlanOption(workspace, selectedPlanOptionId), base);
+        }
+        return;
       case 'execution':
-        if (!selectedWorkspace.executionPlan) {
-          return (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => runMutation('启动执行工作区', startExecution)}
-              className={cn(baseClass, disabled ? 'cursor-not-allowed bg-stone-200 text-stone-500' : 'bg-[#8c6239] text-white hover:bg-[#744f2f]')}
-            >
-              <Blocks className="h-4 w-4" />
-              启动执行工作区
-            </button>
-          );
+        if (!base.executionPlan) {
+          await runMutation('启动执行工作区', startExecution, base);
+        } else {
+          await runMutation('推进执行板块', runNextExecutionTask, base);
         }
-        return (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => runMutation('推进执行板块', runNextExecutionTask)}
-            className={cn(baseClass, disabled ? 'cursor-not-allowed bg-stone-200 text-stone-500' : 'bg-[#8c6239] text-white hover:bg-[#744f2f]')}
-          >
-            <ArrowRight className="h-4 w-4" />
-            推进当前执行板块
-          </button>
-        );
+        return;
       case 'review':
-        return (
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => runMutation('提交复核', selectedWorkspace.project.status === 'review' ? approveReview : submitReview)}
-              className={cn(baseClass, disabled ? 'cursor-not-allowed bg-stone-200 text-stone-500' : 'bg-[#8c6239] text-white hover:bg-[#744f2f]')}
-            >
-              <ClipboardCheck className="h-4 w-4" />
-              {selectedWorkspace.project.status === 'review' ? '通过内部复核' : '提交内部复核'}
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => runMutation('打回修改', requestReviewChanges)}
-              className="inline-flex items-center justify-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3 text-sm font-semibold text-rose-700 transition hover:border-rose-300"
-            >
-              <RefreshCw className="h-4 w-4" />
-              打回修改
-            </button>
-          </div>
-        );
+        await runMutation('通过内部复核', approveReview, base);
+        return;
       case 'delivery':
-        return (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => runMutation('刷新交付包', fetchDeliverables)}
-            className={cn(baseClass, disabled ? 'cursor-not-allowed bg-stone-200 text-stone-500' : 'bg-[#8c6239] text-white hover:bg-[#744f2f]')}
-          >
-            <Send className="h-4 w-4" />
-            刷新客户交付包
-          </button>
-        );
+        await runMutation('刷新交付包', fetchDeliverables, base);
+        return;
       case 'feedback':
-        return (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => runMutation('导入客户反馈', addFeedback)}
-            className={cn(baseClass, disabled ? 'cursor-not-allowed bg-stone-200 text-stone-500' : 'bg-[#8c6239] text-white hover:bg-[#744f2f]')}
-          >
-            <MessageSquareQuote className="h-4 w-4" />
-            导入客户批注
-          </button>
-        );
+        await runMutation('导入客户反馈', addFeedback, base);
+        return;
       case 'revision': {
-        const draftRevision = selectedWorkspace.revisionPlans.find((item) => item.status === 'draft');
-        return (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => draftRevision
-              ? runMutation('应用修订计划', (workspace) => applyRevisionPlan(workspace, draftRevision.id))
-              : runMutation('生成修订计划', generateRevisionPlan)}
-            className={cn(baseClass, disabled ? 'cursor-not-allowed bg-stone-200 text-stone-500' : 'bg-[#8c6239] text-white hover:bg-[#744f2f]')}
-          >
-            <WandSparkles className="h-4 w-4" />
-            {draftRevision ? '应用最新修订计划' : '生成修订计划'}
-          </button>
-        );
+        const draftRevision = base.revisionPlans.find((item) => item.status === 'draft');
+        if (draftRevision) {
+          await runMutation('应用修订计划', (workspace) => applyRevisionPlan(workspace, draftRevision.id), base);
+        } else {
+          await runMutation('生成修订计划', generateRevisionPlan, base);
+        }
+        return;
       }
       default:
-        return null;
+        return;
     }
   }
 
-  function renderIntakePanel(workspace: WorkspaceProject) {
-    const assetButtons: Array<{ label: string; kind: Parameters<typeof appendAsset>[1]; zone: Parameters<typeof appendAsset>[2] }> = [
-      { label: '平面图', kind: 'floorplan', zone: 'indoor' },
-      { label: '室外图纸', kind: 'siteplan', zone: 'outdoor' },
-      { label: '照片', kind: 'photo', zone: 'indoor' },
-      { label: '视频', kind: 'video', zone: 'mixed' },
-      { label: '参考图', kind: 'reference', zone: 'mixed' },
-    ];
+  async function handleSecondaryAction() {
+    if (!selectedWorkspace) return;
+    const base = workspaceWithCommandBrief();
 
-    return (
-      <div className="grid gap-5 xl:grid-cols-[1.15fr_0.85fr]">
-        <SectionCard
-          title="项目 Intake"
-          eyebrow="多模态项目包"
-          description="把客户输入统一整理成结构化项目包，为 Plan Studio 和后续执行提供单一事实来源。"
-          action={renderStagePrimaryAction()}
-        >
-          <div className="grid gap-4 md:grid-cols-2">
-            <InputField label="项目名称" value={workspace.project.name} onChange={(event) => handleTextChange('name', event.target.value)} />
-            <InputField label="客户名称" value={workspace.project.clientProfile.name} onChange={(event) => handleClientChange(event.target.value)} />
-            <SelectField
-              label="项目类型"
-              value={workspace.project.projectType}
-              onChange={(event) => handleSelectChange('projectType', event.target.value)}
-              options={[
-                { value: 'residential', label: '家装' },
-                { value: 'commercial', label: '商业空间' },
-              ]}
-            />
-            <SelectField
-              label="覆盖范围"
-              value={workspace.project.scope}
-              onChange={(event) => handleSelectChange('scope', event.target.value)}
-              options={[
-                { value: 'indoor', label: '室内' },
-                { value: 'outdoor', label: '室外' },
-                { value: 'mixed', label: '室内 + 常见室外' },
-              ]}
-            />
-            <InputField label="城市" value={workspace.project.siteInfo.city} onChange={(event) => handleSiteChange('city', event.target.value)} />
-            <InputField label="区域" value={workspace.project.siteInfo.district} onChange={(event) => handleSiteChange('district', event.target.value)} />
-            <InputField
-              label="面积（m²）"
-              value={String(workspace.project.siteInfo.areaSqm)}
-              onChange={(event) => handleSiteChange('areaSqm', event.target.value)}
-            />
-            <InputField
-              label="目标周期"
-              value={workspace.project.siteInfo.timelineGoal}
-              onChange={(event) => handleSiteChange('timelineGoal', event.target.value)}
-            />
-            <InputField
-              label="预算下限"
-              value={String(workspace.project.budgetRange.min)}
-              onChange={(event) => handleBudgetChange('min', event.target.value)}
-            />
-            <InputField
-              label="预算上限"
-              value={String(workspace.project.budgetRange.max)}
-              onChange={(event) => handleBudgetChange('max', event.target.value)}
-            />
-          </div>
+    if (activeStage === 'review') {
+      await runMutation('打回复核', requestReviewChanges, base);
+      return;
+    }
 
-          <div className="mt-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-stone-500">客户偏好与目标</p>
-            <div className="mt-3 grid gap-3 md:grid-cols-3">
-              {workspace.project.clientProfile.priorities.map((priority, index) => (
-                <InputField
-                  key={`${priority}-${index}`}
-                  label={`偏好 ${index + 1}`}
-                  value={priority}
-                  onChange={(event) => handlePriorityChange(index, event.target.value)}
-                />
-              ))}
-            </div>
-            <div className="mt-4">
-              <label className="text-xs font-semibold uppercase tracking-[0.22em] text-stone-500">项目 brief</label>
-              <textarea
-                value={workspace.project.brief}
-                onChange={(event) => handleTextChange('brief', event.target.value)}
-                className="mt-2 h-32 w-full rounded-[22px] border border-stone-200 bg-white px-4 py-4 text-sm leading-7 text-stone-700 outline-none transition focus:border-[#8c6239] focus:ring-4 focus:ring-[#8c6239]/10"
-              />
-            </div>
-          </div>
-        </SectionCard>
+    if (activeStage === 'plan' && selectedWorkspace.planOptions.length > 0) {
+      patchCurrentWorkspace((workspace) => patchMasterMode(workspace, !workspace.masterMode.enabled, workspace.masterMode.selectedPresetId ?? MASTER_PRESETS[0].id));
+      setBanner(selectedWorkspace.masterMode.enabled ? '大师模式已关闭，恢复标准风格引擎。' : '大师模式已开启，后续生成会注入策展约束。');
+      return;
+    }
 
-        <SectionCard
-          title="资产仓"
-          eyebrow="输入完整度"
-          description="至少保证图纸、现场资料和风格参考各一类，系统才会真正进入 Plan 阶段。"
-        >
-          <div className="flex flex-wrap gap-2">
-            {assetButtons.map((asset) => (
-              <button
-                key={`${asset.kind}-${asset.zone}`}
-                type="button"
-                onClick={() => mutateSelectedWorkspace((current) => appendAsset(current, asset.kind, asset.zone))}
-                className="rounded-full border border-[#dfd2c2] bg-[#faf5ee] px-3 py-2 text-sm text-stone-600 transition hover:border-[#8c6239] hover:text-[#8c6239]"
-              >
-                添加{asset.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-5 space-y-3">
-            {workspace.assets.map((asset) => (
-              <div key={asset.id} className="rounded-[24px] border border-stone-200 bg-white px-4 py-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-stone-800">{asset.title}</p>
-                    <p className="mt-1 text-xs text-stone-500">
-                      {asset.kind} · {asset.zoneTag} · {asset.fileMeta.source}
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-stone-100 px-3 py-1 text-[11px] font-semibold text-stone-500">
-                    {asset.fileMeta.sizeLabel}
-                  </span>
-                </div>
-                <p className="mt-3 text-sm leading-6 text-stone-600">{asset.parsedSummary}</p>
-              </div>
-            ))}
-          </div>
-        </SectionCard>
-      </div>
-    );
+    if (activeStage === 'execution') {
+      await runMutation('提交内部复核', submitReview, base);
+      return;
+    }
   }
 
-  function renderPlanPanel(workspace: WorkspaceProject) {
-    const currentOption = findSelectedPlanOption(workspace, selectedPlanOptionId);
+  function handleDirectorSend() {
+    if (!selectedWorkspace || !directorDraft.trim()) return;
+    const text = directorDraft.trim();
+    const next = structuredClone(selectedWorkspace) as WorkspaceProject;
 
-    return (
-      <div className="grid gap-5 xl:grid-cols-[1.18fr_0.82fr]">
-        <SectionCard
+    if (activeStage === 'feedback' || activeStage === 'revision') {
+      next.feedbackItems.unshift({
+        id: `feedback-manual-${Date.now()}`,
+        projectId: next.project.id,
+        deliverableId: next.deliverables[0]?.id ?? `deliverable-${Date.now()}`,
+        author: 'consultant',
+        anchor: activeStage === 'feedback' ? '右侧 Direct Link 批注' : 'Revision Desk',
+        comment: text,
+        severity: 'major',
+        status: 'open',
+      });
+      next.activityFeed.unshift({
+        id: `activity-${Date.now()}`,
+        label: '顾问手动录入反馈',
+        detail: text,
+        time: new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date()),
+        tone: 'neutral',
+      });
+      replaceWorkspace(next);
+      setBanner('已将右侧输入内容写入反馈池。');
+    } else {
+      next.project.brief = text;
+      next.activityFeed.unshift({
+        id: `activity-${Date.now()}`,
+        label: '更新总控指令',
+        detail: text,
+        time: new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date()),
+        tone: 'neutral',
+      });
+      replaceWorkspace(next);
+      setCommandDraft(text);
+      setBanner('总控指令已更新。');
+    }
+
+    setDirectorDraft('');
+  }
+
+  function renderDetailBoard(workspace: WorkspaceProject) {
+    if (activeStage === 'plan') {
+      return (
+        <PanelCard
           title="Plan Studio"
-          eyebrow="风格确认"
-          description="先用 3 套小样与客户对齐，再把一个明确的方案基线推进到执行环节。"
-          action={renderStagePrimaryAction()}
-        >
-          <div className="grid gap-3 md:grid-cols-2">
+          subtitle="把售前 style MVP 收进原有画布下方，不改变主结构。"
+          action={workspace.planOptions.length > 0 ? (
             <button
               type="button"
-              onClick={() => mutateSelectedWorkspace((current) => patchMasterMode(current, false))}
-              className={cn(
-                'rounded-[24px] border px-4 py-4 text-left transition',
-                !workspace.masterMode.enabled ? 'border-[#8c6239]/35 bg-[#f8f0e6]' : 'border-stone-200 bg-white hover:border-[#d8c2a6]',
-              )}
+              onClick={handleSecondaryAction}
+              className="rounded-full border border-[#d9c2a6] bg-[#f9f4ec] px-4 py-2 text-xs font-semibold text-[#8d6640] transition hover:border-[#b58a61]"
             >
-              <p className="text-sm font-semibold text-stone-800">标准模式</p>
-              <p className="mt-2 text-sm leading-6 text-stone-600">不显式引用大师模板，适合快速获取品牌安全、预算可控的售前方向。</p>
+              {workspace.masterMode.enabled ? '关闭大师模式' : '开启大师模式'}
             </button>
-            <button
-              type="button"
-              onClick={() => mutateSelectedWorkspace((current) => patchMasterMode(current, true, current.masterMode.selectedPresetId ?? MASTER_PRESETS[0].id))}
-              className={cn(
-                'rounded-[24px] border px-4 py-4 text-left transition',
-                workspace.masterMode.enabled ? 'border-[#8c6239]/35 bg-[#f8f0e6]' : 'border-stone-200 bg-white hover:border-[#d8c2a6]',
-              )}
-            >
-              <p className="text-sm font-semibold text-stone-800">大师模式</p>
-              <p className="mt-2 text-sm leading-6 text-stone-600">把大师理念转成空间秩序、材质、光影与比例约束，但不做具体项目复刻。</p>
-            </button>
-          </div>
-
-          {workspace.masterMode.enabled && (
-            <div className="mt-5 grid gap-3 lg:grid-cols-2">
-              {MASTER_PRESETS.map((preset) => (
-                <MasterPresetCard
-                  key={preset.id}
-                  preset={preset}
-                  selected={workspace.masterMode.selectedPresetId === preset.id}
-                  onSelect={() => mutateSelectedWorkspace((current) => patchMasterMode(current, true, preset.id))}
-                />
-              ))}
-            </div>
-          )}
-
-          {workspace.planOptions.length > 0 ? (
-            <div className="mt-5 grid gap-4 xl:grid-cols-3">
-              {workspace.planOptions.map((option) => (
-                <PlanOptionCard
-                  key={option.id}
-                  option={option}
-                  selected={selectedPlanOptionId === option.id}
-                  onSelect={() => setSelectedPlanOptionId(option.id)}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="mt-5 rounded-[28px] border border-dashed border-[#d8c2a6] bg-[#fcf8f2] px-6 py-10 text-center">
-              <Sparkles className="mx-auto h-8 w-8 text-[#8c6239]" />
-              <p className="mt-3 text-base font-semibold text-stone-800">还没有生成风格小样</p>
-              <p className="mt-2 text-sm text-stone-600">先用主按钮生成 3 套候选方向，系统会自动附带预算倾向和适配说明。</p>
-            </div>
-          )}
-        </SectionCard>
-
-        <SectionCard
-          title="当前候选方向"
-          eyebrow="Approved Style Direction"
-          description="这一列专门服务售前沟通，确保客户在真正执行之前已经理解价值、边界和预算逻辑。"
+          ) : null}
         >
-          {currentOption ? (
-            <div className="space-y-4">
-              <div className="rounded-[28px] border border-[#e2d6c7] bg-[#fbf7f1] p-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8c6239]">推荐方案</p>
-                <h3 className="mt-3 text-2xl font-semibold tracking-tight text-stone-900">{currentOption.title}</h3>
-                {currentOption.previewImageUrl && (
-                  <img
-                    src={currentOption.previewImageUrl}
-                    alt={currentOption.title}
-                    className="mt-4 h-56 w-full rounded-[24px] object-cover"
-                  />
-                )}
-                <p className="mt-3 text-sm leading-7 text-stone-600">{currentOption.narrative}</p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {currentOption.previewImages.map((preview) => (
-                    <span key={preview} className="rounded-full bg-white px-3 py-1 text-xs font-medium text-stone-600">
-                      {preview}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <InfoList
-                items={[
-                  { label: '预算倾向', value: currentOption.estimatedBudgetBand },
-                  { label: '大师模式', value: selectedMasterPreset?.name ?? '未启用' },
-                  { label: '交付策略', value: '确认后进入深化版全案包' },
-                ]}
-              />
-
-              <BulletPanel title="优势" bullets={currentOption.pros} tone="good" />
-              <BulletPanel title="需要提前沟通的取舍" bullets={currentOption.tradeoffs} tone="warn" />
-            </div>
+          {workspace.planOptions.length === 0 ? (
+            <EmptyHint text="先从上方意图汇编器生成 3 套风格小样，这里会展示 style MVP、预算倾向与大师模式约束。" />
           ) : (
-            <EmptyState title="等待生成售前方案" description="这里会显示当前选中的 style option，包括叙事、预算、预览和大师模式约束。" />
-          )}
-        </SectionCard>
-      </div>
-    );
-  }
-
-  function renderExecutionPanel(workspace: WorkspaceProject) {
-    const tasks = workspace.executionPlan?.tasks ?? [];
-    const policyRoutes = workspace.executionPlan?.modelPolicy.routes ?? [];
-
-    return (
-      <div className="grid gap-5 xl:grid-cols-[1.1fr_0.9fr]">
-        <SectionCard
-          title="Execution Workspace"
-          eyebrow="多板块联动"
-          description="执行阶段把空间规划、室外联动、渲染、视频、预算和风险审阅放到一条生产链上。"
-          action={renderStagePrimaryAction()}
-        >
-          {workspace.executionPlan ? (
-            <div className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2">
-                {tasks.map((task) => (
-                  <div key={task.id} className="rounded-[26px] border border-stone-200 bg-white p-5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold text-stone-900">{task.title}</p>
-                        <p className="mt-1 text-xs text-stone-500">{task.owner}</p>
-                      </div>
-                      <span className={cn(
-                        'rounded-full px-3 py-1 text-[11px] font-semibold',
-                        task.status === 'done' ? 'bg-[#dbe8d4] text-[#47603f]' :
-                        task.status === 'blocked' ? 'bg-stone-100 text-stone-500' :
-                        'bg-[#efe2d4] text-[#8c6239]',
-                      )}>
-                        {taskStatusLabel(task.status)}
-                      </span>
-                    </div>
-                    <p className="mt-3 text-sm leading-6 text-stone-600">{task.summary}</p>
-                    <div className="mt-4 rounded-[20px] bg-[#fbf7f1] px-4 py-3">
-                      <p className="text-xs uppercase tracking-[0.22em] text-stone-500">最近输入</p>
-                      <p className="mt-2 text-sm text-stone-700">{task.latestInputSource}</p>
-                    </div>
-                    {task.rollbackReason && (
-                      <p className="mt-3 text-sm text-rose-700">备注：{task.rollbackReason}</p>
+            <div className="grid gap-4 xl:grid-cols-[1.28fr_0.72fr]">
+              <div className="grid gap-3 lg:grid-cols-3">
+                {workspace.planOptions.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => setSelectedPlanOptionId(option.id)}
+                    className={cn(
+                      'rounded-[22px] border p-3.5 text-left transition',
+                      selectedPlanOptionId === option.id
+                        ? 'border-[#b7885e] bg-[#faf3ea] shadow-[0_12px_28px_rgba(53,40,28,0.06)]'
+                        : 'border-[#ebe2d6] bg-white hover:border-[#d6b48d]',
                     )}
-                  </div>
+                  >
+                    {option.previewImageUrl ? (
+                      <img src={option.previewImageUrl} alt={option.title} className="h-28 w-full rounded-[16px] object-cover" />
+                    ) : (
+                      <div className="flex h-28 items-end rounded-[16px] bg-[linear-gradient(135deg,#efe0c9_0%,#cfb08a_52%,#5d655a_100%)] p-3.5">
+                        <p className="text-base font-semibold tracking-tight text-white">{option.title}</p>
+                      </div>
+                    )}
+                    <p className="mt-3 text-sm font-semibold text-stone-900">{option.title}</p>
+                    <p className="mt-1.5 line-clamp-3 text-sm leading-6 text-stone-600">{option.narrative}</p>
+                  </button>
                 ))}
               </div>
+              <div className="space-y-3">
+                <DataCard title="已选方向" value={selectedPlanOption?.title ?? '待选择'} />
+                <DataCard title="预算倾向" value={selectedPlanOption?.estimatedBudgetBand ?? '待生成'} />
+                <DataCard title="大师模式" value={selectedMasterPreset?.name ?? '标准模式'} />
+                <TagCluster tags={selectedPlanOption?.previewImages ?? []} />
+              </div>
             </div>
-          ) : (
-            <EmptyState title="执行工作区尚未启动" description="先在 Plan Studio 确认一个风格基线，再进入正式执行。" />
           )}
-        </SectionCard>
+        </PanelCard>
+      );
+    }
 
-        <SectionCard
-          title="Model Policy"
-          eyebrow="质量优先路由"
-          description="关键节点优先高质量模型，次级任务用更快更省的模型守住整体效率。"
+    if (activeStage === 'execution') {
+      return (
+        <PanelCard
+          title="Execution Deck"
+          subtitle="执行链路继续挂在原中台画布下方，以轻量卡片形式呈现。"
+          action={selectedWorkspace?.executionPlan ? (
+            <button
+              type="button"
+              onClick={handleSecondaryAction}
+              className="rounded-full border border-[#d9c2a6] bg-[#f9f4ec] px-4 py-2 text-xs font-semibold text-[#8d6640] transition hover:border-[#b58a61]"
+            >
+              提交内部复核
+            </button>
+          ) : null}
         >
-          <div className="space-y-3">
-            {policyRoutes.length > 0 ? policyRoutes.map((route) => (
-              <ModelRouteCard key={route.id} route={route} />
-            )) : (
-              <EmptyState title="等待执行计划" description="启动 Execution Workspace 后，这里会显示统一的模型路由策略。" compact />
-            )}
-          </div>
-        </SectionCard>
-      </div>
-    );
-  }
-
-  function renderReviewPanel(workspace: WorkspaceProject) {
-    return (
-      <div className="grid gap-5 xl:grid-cols-[1fr_1fr]">
-        <SectionCard
-          title="Internal Review"
-          eyebrow="人工兜底"
-          description="AI 先出片，设计师与交付经理在这里做最后的质量门控，决定是否可对外交付。"
-          action={renderStagePrimaryAction()}
-        >
-          <div className="grid gap-4 md:grid-cols-2">
-            {workspace.deliverables.map((deliverable) => (
-                <div key={deliverable.id} className="rounded-[26px] border border-stone-200 bg-white p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-stone-900">{deliverable.title}</p>
-                      <p className="mt-1 text-xs text-stone-500">版本 {deliverable.version}</p>
-                  </div>
-                  <span className={cn(
-                    'rounded-full px-3 py-1 text-[11px] font-semibold',
-                    deliverable.reviewStatus === 'client_visible' ? 'bg-[#dbe8d4] text-[#47603f]' :
-                    deliverable.reviewStatus === 'internal_review' ? 'bg-[#efe2d4] text-[#8c6239]' :
-                    'bg-stone-100 text-stone-500',
-                  )}>
-                    {deliverableStatusLabel(deliverable.reviewStatus)}
-                  </span>
-                  </div>
-                  {deliverable.previewUrl && deliverable.previewMimeType?.startsWith('image/') && (
-                    <img
-                      src={deliverable.previewUrl}
-                      alt={deliverable.title}
-                      className="mt-4 h-48 w-full rounded-[22px] object-cover"
-                    />
-                  )}
-                  {deliverable.previewUrl && deliverable.previewMimeType?.startsWith('video/') && (
-                    <video
-                      src={deliverable.previewUrl}
-                      controls
-                      className="mt-4 h-48 w-full rounded-[22px] bg-stone-100 object-cover"
-                    />
-                  )}
-                  <p className="mt-3 text-sm leading-6 text-stone-600">{deliverable.summary}</p>
-                </div>
-              ))}
-          </div>
-        </SectionCard>
-
-        <SectionCard
-          title="复核结论"
-          eyebrow="风险与标准"
-          description="复核通过后，才会把资产开放到 Delivery Center；打回则直接进入 Revision。"
-        >
-          <BulletPanel
-            title="通过标准"
-            bullets={[
-              '风格方向和客户已确认的基线一致',
-              '关键空间渲染、视频、预算和风险说明口径统一',
-              '不存在明显的预算失控或落地逻辑冲突',
-            ]}
-            tone="good"
-          />
-          <div className="mt-4 rounded-[28px] border border-rose-200 bg-rose-50 p-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-rose-700">打回原则</p>
-            <p className="mt-3 text-sm leading-7 text-rose-800">
-              如果材质逻辑、视频叙事、客户沟通口径或预算判断出现冲突，系统必须保留当前版本并生成新的 revision plan，不能直接越权交付。
-            </p>
-          </div>
-        </SectionCard>
-      </div>
-    );
-  }
-
-  function renderDeliveryPanel(workspace: WorkspaceProject) {
-    return (
-      <div className="grid gap-5 xl:grid-cols-[1.08fr_0.92fr]">
-        <SectionCard
-          title="Delivery Center"
-          eyebrow="客户可读版"
-          description="客户只看到统一口径的结果，不看到 prompt、模型切换和内部草稿。"
-          action={renderStagePrimaryAction()}
-        >
-          {workspace.deliverables.length > 0 ? (
-            <div className="grid gap-4 md:grid-cols-2">
-              {workspace.deliverables.map((deliverable) => (
-                <div key={deliverable.id} className="rounded-[26px] border border-stone-200 bg-white p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-stone-900">{deliverable.title}</p>
-                      <p className="mt-1 text-xs text-stone-500">{deliverable.kind}</p>
+          {!workspace.executionPlan ? (
+            <EmptyHint text="风格基线确认后，执行链路会在这里展示每个板块的负责人、输入来源与实时产物。" />
+          ) : (
+            <div className="grid gap-4 xl:grid-cols-[1.18fr_0.82fr]">
+              <div className="grid gap-3 md:grid-cols-2">
+                {workspace.executionPlan.tasks.map((task) => {
+                  const chip = taskChip(task);
+                  return (
+                    <div key={task.id} className="rounded-[20px] border border-[#ebe2d6] bg-white p-3.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-semibold text-stone-900">{task.title}</p>
+                          <p className="mt-1 text-xs text-stone-500">{task.owner}</p>
+                        </div>
+                        <span className={cn('rounded-full border px-3 py-1 text-[11px] font-semibold', chip.className)}>{chip.label}</span>
+                      </div>
+                      <p className="mt-3 text-sm leading-6 text-stone-600">{task.summary}</p>
+                      <p className="mt-3 text-[10px] uppercase tracking-[0.18em] text-stone-400">Latest Input</p>
+                      <p className="mt-1 text-sm text-stone-700">{task.latestInputSource}</p>
                     </div>
-                    <span className={cn(
-                      'rounded-full px-3 py-1 text-[11px] font-semibold',
-                      deliverable.clientVisible ? 'bg-[#dbe8d4] text-[#47603f]' : 'bg-stone-100 text-stone-500',
-                    )}>
-                      {deliverable.clientVisible ? '客户可见' : '内部中'}
+                  );
+                })}
+              </div>
+              <div className="space-y-3">
+                {workspace.deliverables.filter((item) => item.previewUrl).length > 0 ? workspace.deliverables
+                  .filter((item) => item.previewUrl)
+                  .slice(0, 2)
+                  .map((deliverable) => (
+                    <DeliverablePreview key={deliverable.id} deliverable={deliverable} />
+                  )) : (
+                  <EmptyHint text="执行完成后，这里会展示真实模型生成的渲染图和视频预览。" />
+                )}
+              </div>
+            </div>
+          )}
+        </PanelCard>
+      );
+    }
+
+    if (activeStage === 'review' || activeStage === 'delivery') {
+      return (
+        <PanelCard
+          title={activeStage === 'review' ? 'Review Gate' : 'Delivery Center'}
+          subtitle={activeStage === 'review' ? '保留人工兜底，不让模型结果直接越权交付。' : '客户只看统一口径的可交付资产。'}
+          action={activeStage === 'review' ? (
+            <button
+              type="button"
+              onClick={handleSecondaryAction}
+              className="rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 transition hover:border-rose-300"
+            >
+              打回修改
+            </button>
+          ) : null}
+        >
+          <div className="grid gap-4 xl:grid-cols-[1.18fr_0.82fr]">
+            <div className="grid gap-3 md:grid-cols-2">
+              {workspace.deliverables.map((deliverable) => (
+                <div key={deliverable.id} className="rounded-[20px] border border-[#ebe2d6] bg-white p-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-stone-900">{deliverable.title}</p>
+                      <p className="mt-1 text-xs text-stone-500">{deliverable.kind} · {deliverable.version}</p>
+                    </div>
+                    <span className="rounded-full border border-[#ebe2d6] bg-[#faf6ef] px-3 py-1 text-[11px] font-semibold text-stone-500">
+                      {deliverable.reviewStatus}
                     </span>
                   </div>
-                  {deliverable.previewUrl && deliverable.previewMimeType?.startsWith('image/') && (
-                    <img
-                      src={deliverable.previewUrl}
-                      alt={deliverable.title}
-                      className="mt-4 h-48 w-full rounded-[22px] object-cover"
-                    />
-                  )}
-                  {deliverable.previewUrl && deliverable.previewMimeType?.startsWith('video/') && (
-                    <video
-                      src={deliverable.previewUrl}
-                      controls
-                      className="mt-4 h-48 w-full rounded-[22px] bg-stone-100 object-cover"
-                    />
-                  )}
                   <p className="mt-3 text-sm leading-6 text-stone-600">{deliverable.summary}</p>
-                  <div className="mt-4 flex items-center justify-between text-sm text-stone-500">
-                    <span>版本 {deliverable.version}</span>
-                    <span>{deliverableStatusLabel(deliverable.reviewStatus)}</span>
-                  </div>
                 </div>
               ))}
             </div>
-          ) : (
-            <EmptyState title="还没有可交付资产" description="通过复核后，这里会汇总静帧渲染、视频、预算和修改记录。" />
-          )}
-        </SectionCard>
-
-        <SectionCard
-          title="客户体验约束"
-          eyebrow="简洁 / 便捷 / 专业"
-          description="交付页聚焦于客户是否能快速理解价值、范围与下一步。"
-        >
-          <BulletPanel
-            title="客户端固定展示"
-            bullets={[
-              '空间方案与风格板',
-              '关键空间渲染与视频 preview',
-              '预算区间、轻量 BOM、风险提示',
-              '本轮修改记录与下一步建议',
-            ]}
-            tone="good"
-          />
-          <InfoList
-            items={[
-              { label: '客户可见资产', value: `${visibleDeliverables}` },
-              { label: '默认语言', value: '中文首发' },
-              { label: '交付责任', value: '设计师复核后出片' },
-            ]}
-          />
-        </SectionCard>
-      </div>
-    );
-  }
-
-  function renderFeedbackPanel(workspace: WorkspaceProject) {
-    return (
-      <div className="grid gap-5 xl:grid-cols-[1.08fr_0.92fr]">
-        <SectionCard
-          title="Feedback Center"
-          eyebrow="客户批注"
-          description="客户批注先进入结构化反馈池，再由顾问整理成可执行的 revision plan。"
-          action={renderStagePrimaryAction()}
-        >
-          {workspace.feedbackItems.length > 0 ? (
             <div className="space-y-3">
-              {workspace.feedbackItems.map((item) => (
-                <div key={item.id} className="rounded-[26px] border border-stone-200 bg-white p-5">
+              {workspace.deliverables.filter((item) => item.previewUrl).slice(0, 2).map((deliverable) => (
+                <DeliverablePreview key={deliverable.id} deliverable={deliverable} />
+              ))}
+            </div>
+          </div>
+        </PanelCard>
+      );
+    }
+
+    if (activeStage === 'feedback' || activeStage === 'revision') {
+      return (
+        <PanelCard
+          title={activeStage === 'feedback' ? 'Feedback Center' : 'Revision Desk'}
+          subtitle={activeStage === 'feedback' ? '客户批注先入池，再整理成修订计划。' : 'Revision 不是临场改稿，而是版本化回流。'}
+        >
+          <div className="grid gap-4 xl:grid-cols-[1.12fr_0.88fr]">
+            <div className="space-y-3">
+              {workspace.feedbackItems.length > 0 ? workspace.feedbackItems.map((item) => (
+                <div key={item.id} className="rounded-[20px] border border-[#ebe2d6] bg-white p-3.5">
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-sm font-semibold text-stone-900">{item.anchor}</p>
-                      <p className="mt-1 text-xs text-stone-500">
-                        {item.author} · {item.severity}
-                      </p>
+                      <p className="mt-1 text-xs text-stone-500">{item.author} · {item.severity}</p>
                     </div>
-                    <span className={cn(
-                      'rounded-full px-3 py-1 text-[11px] font-semibold',
-                      item.status === 'resolved' ? 'bg-[#dbe8d4] text-[#47603f]' :
-                      item.status === 'planned' ? 'bg-[#efe2d4] text-[#8c6239]' :
-                      'bg-stone-100 text-stone-500',
-                    )}>
-                      {feedbackStatusLabel(item.status)}
+                    <span className="rounded-full border border-[#ebe2d6] bg-[#faf6ef] px-3 py-1 text-[11px] font-semibold text-stone-500">
+                      {item.status}
                     </span>
                   </div>
-                  <p className="mt-3 text-sm leading-7 text-stone-600">{item.comment}</p>
+                  <p className="mt-3 text-sm leading-6 text-stone-600">{item.comment}</p>
                 </div>
-              ))}
+              )) : <EmptyHint text="反馈池暂时为空，右侧 Direct Link 可以直接录入新的反馈意见。" />}
             </div>
-          ) : (
-            <EmptyState title="反馈池暂时为空" description="导入客户批注后，这里会按锚点、严重程度和状态组织反馈。" />
-          )}
-        </SectionCard>
-
-        <SectionCard
-          title="顾问整理逻辑"
-          eyebrow="结构化回流"
-          description="反馈不能直接变成一句一句改稿，而是要变成明确的修改计划。"
-        >
-          <BulletPanel
-            title="整理标准"
-            bullets={[
-              '相同区域的问题归并到同一修改主题',
-              '先区分审美反馈、功能反馈和预算反馈',
-              '每条反馈都要标注影响的交付物和优先级',
-            ]}
-            tone="good"
-          />
-          <div className="mt-4 rounded-[26px] border border-[#e2d6c7] bg-[#fbf7f1] p-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-stone-500">当前待处理</p>
-            <p className="mt-3 text-3xl font-semibold tracking-tight text-stone-900">{pendingFeedback}</p>
-            <p className="mt-2 text-sm text-stone-600">系统会在 Revision 阶段标注影响范围、ETA 和预算变化。</p>
+            <div className="space-y-4">
+              {workspace.revisionPlans.length > 0 ? workspace.revisionPlans.map((plan) => (
+                <div key={plan.id} className="rounded-[20px] border border-[#ebe2d6] bg-white p-3.5">
+                  <p className="text-sm font-semibold text-stone-900">{plan.changeSummary}</p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <DataCard title="ETA" value={plan.eta} compact />
+                    <DataCard title="预算变化" value={formatMoney(plan.budgetDelta)} compact />
+                  </div>
+                  <TagCluster tags={plan.affectedDeliverables} />
+                </div>
+              )) : <EmptyHint text="系统会根据反馈自动生成 revision plan，并标记影响范围、耗时和预算波动。" />}
+            </div>
           </div>
-        </SectionCard>
-      </div>
-    );
-  }
-
-  function renderRevisionPanel(workspace: WorkspaceProject) {
-    const latestRevision = workspace.revisionPlans[0];
+        </PanelCard>
+      );
+    }
 
     return (
-      <div className="grid gap-5 xl:grid-cols-[1.08fr_0.92fr]">
-        <SectionCard
-          title="Revision"
-          eyebrow="版本化优化"
-          description="所有修改都必须形成版本化计划，明确影响范围、耗时和预算波动，然后再回流执行。"
-          action={renderStagePrimaryAction()}
-        >
-          {latestRevision ? (
-            <div className="space-y-4">
-              <div className="rounded-[28px] border border-[#e2d6c7] bg-[#fbf7f1] p-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#8c6239]">最新修订计划</p>
-                <h3 className="mt-3 text-2xl font-semibold tracking-tight text-stone-900">{latestRevision.changeSummary}</h3>
-                <div className="mt-4 grid gap-3 md:grid-cols-3">
-                  <MetricCard label="预计耗时" value={latestRevision.eta} icon={RefreshCw} tone="wood" />
-                  <MetricCard label="预算变化" value={formatMoney(latestRevision.budgetDelta)} icon={Ruler} tone={latestRevision.budgetDelta > 0 ? 'rose' : 'green'} />
-                  <MetricCard label="状态" value={latestRevision.status} icon={ClipboardCheck} tone="stone" />
-                </div>
-              </div>
-
-              <BulletPanel title="影响交付物" bullets={latestRevision.affectedDeliverables} tone="warn" />
-            </div>
-          ) : (
-            <EmptyState title="还没有生成修订计划" description="系统会根据 Feedback Center 的结构化意见自动归并并给出 revision plan。" />
-          )}
-        </SectionCard>
-
-        <SectionCard
-          title="版本策略"
-          eyebrow="可回溯"
-          description="旧版本必须保留，新的修改只能在新版本上推进。"
-        >
-          <InfoList
-            items={[
-              { label: '当前版本', value: workspace.version },
-              { label: '预算信号', value: getBudgetSignal(workspace) },
-              { label: '回流策略', value: '重新进入 Execution Workspace' },
-            ]}
-          />
-          <div className="mt-4 rounded-[26px] border border-stone-200 bg-white p-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-stone-500">最近一次回退原因</p>
-            <p className="mt-3 text-sm leading-7 text-stone-600">
-              {workspace.workflowSteps.find((step) => step.key === 'review')?.rollbackReason ?? '当前没有复核打回记录。'}
-            </p>
-          </div>
-        </SectionCard>
-      </div>
+      <PanelCard title="System Extension" subtitle="所有新增功能都继续挂在原有信息架构下，不再改动整体骨架。">
+        <EmptyHint text={currentStep?.summary ?? '请选择左侧节点开始操作。'} />
+      </PanelCard>
     );
-  }
-
-  function renderActiveStage(workspace: WorkspaceProject) {
-    switch (activeStage) {
-      case 'intake':
-        return renderIntakePanel(workspace);
-      case 'plan':
-        return renderPlanPanel(workspace);
-      case 'execution':
-        return renderExecutionPanel(workspace);
-      case 'review':
-        return renderReviewPanel(workspace);
-      case 'delivery':
-        return renderDeliveryPanel(workspace);
-      case 'feedback':
-        return renderFeedbackPanel(workspace);
-      case 'revision':
-        return renderRevisionPanel(workspace);
-      default:
-        return null;
-    }
   }
 
   if (!selectedWorkspace) {
     return null;
   }
 
+  const hardCap = selectedWorkspace.project.budgetRange.max;
+  const estimatedBom = computeEstimatedBom(selectedWorkspace);
+  const projectedMargin = computeProjectedMargin(selectedWorkspace);
+  const computeSpendValue = computeSpend(selectedWorkspace);
+  const disabled = pipelineHalted || Boolean(busyLabel) || isPending;
+
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(209,175,136,0.18),transparent_28%),linear-gradient(180deg,#f8f4ec_0%,#efe7dc_100%)] text-[#27211c]">
-      <div className="mx-auto flex min-h-screen w-full max-w-[1720px] flex-col gap-5 px-4 py-4 lg:px-6 lg:py-6">
-        <header className="rounded-[34px] border border-white/70 bg-[rgba(255,251,245,0.86)] px-5 py-5 shadow-[0_24px_70px_rgba(39,33,28,0.08)] backdrop-blur lg:px-6">
-          <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-            <div className="max-w-4xl">
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#efe2d4] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.24em] text-[#8c6239]">
-                <FolderKanban className="h-3.5 w-3.5" />
-                Infinity Spatial OS 商业化工作区
-              </div>
-              <h1 className="mt-4 text-3xl font-semibold tracking-tight text-stone-950">从售前风格对齐，到执行交付，再到售后修订的空间设计工作台</h1>
-              <p className="mt-3 text-sm leading-7 text-stone-600">
-                这版界面以“项目工作区”为核心，服务家装与商业空间。我们先用 Plan Studio 拿下方向，再进入 Execution、Review、Delivery、Feedback 和 Revision 的闭环。
-              </p>
-            </div>
-            <div className="rounded-[28px] border border-[#e4d8c8] bg-[#fbf7f1] px-5 py-4 text-sm text-stone-600 xl:max-w-md">
-              <div className="flex items-center gap-2 font-semibold text-stone-800">
-                <Bot className="h-4 w-4 text-[#8c6239]" />
-                系统状态
-              </div>
-              <p className="mt-2 leading-6">{banner}</p>
-            </div>
+    <div className="min-h-screen bg-[#f6f1e8] text-[#2f241b]">
+      <div className="grid min-h-screen grid-cols-[82px_minmax(0,1fr)_300px]">
+        <aside className="border-r border-[#40352b] bg-[#27211d] px-3 py-6 text-[#d8c7b5]">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-[18px] bg-[#d2a067] text-[#2a241f] shadow-[0_14px_30px_rgba(0,0,0,0.2)]">
+            <Building2 className="h-7 w-7" />
           </div>
 
-          <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-6">
-            <MetricCard label="项目类型" value={selectedWorkspace.project.projectType === 'residential' ? '家装' : '商业空间'} icon={selectedWorkspace.project.projectType === 'residential' ? House : Store} tone="wood" />
-            <MetricCard label="当前阶段" value={STAGE_LABELS[selectedWorkspace.project.status]} icon={STAGE_ICONS[selectedWorkspace.project.status]} tone="stone" />
-            <MetricCard label="已确认风格" value={approvedStyle?.title ?? '待确认'} icon={Sparkles} tone="green" />
-            <MetricCard label="预算状态" value={getBudgetSignal(selectedWorkspace)} icon={Ruler} tone={selectedWorkspace.revisionPlans[0]?.budgetDelta ? 'rose' : 'green'} />
-            <MetricCard label="当前负责人" value={getCurrentOwner(currentStep)} icon={BriefcaseBusiness} tone="stone" />
-            <MetricCard label="待处理反馈" value={`${pendingFeedback}`} icon={MessageSquareQuote} tone={pendingFeedback > 0 ? 'rose' : 'green'} />
-          </div>
-        </header>
+          <div className="mt-7 h-px bg-white/10" />
 
-        <div className="grid flex-1 gap-5 xl:grid-cols-[320px_minmax(0,1fr)_360px]">
-          <aside className="rounded-[34px] border border-white/70 bg-[rgba(255,251,245,0.85)] p-5 shadow-[0_24px_70px_rgba(39,33,28,0.08)] backdrop-blur">
-            <div className="flex items-center justify-between gap-3 border-b border-stone-200/80 pb-5">
+          <div className="mt-7 space-y-2.5">
+            {SIDEBAR_STAGES.map((stage) => {
+              const meta = STAGE_META[stage];
+              const Icon = meta.icon;
+              const isActive = normalizeSidebarStage(activeStage) === stage;
+              return (
+                <button
+                  key={stage}
+                  type="button"
+                  onClick={() => setActiveStage(stage)}
+                  className={cn(
+                    'flex w-full flex-col items-center gap-2 rounded-[18px] px-2 py-3 text-center transition',
+                    isActive ? 'bg-[#3a3027] text-[#f1ddc4]' : 'text-[#8f8376] hover:bg-white/5 hover:text-[#d7c4af]',
+                  )}
+                >
+                  <Icon className="h-4.5 w-4.5" />
+                  <span className="text-[9px] leading-4">{meta.title}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-7 h-px bg-white/10" />
+
+          <button
+            type="button"
+            onClick={() => {
+              const newWorkspace = createNewWorkspace();
+              startTransition(() => {
+                setWorkspaces((previous) => [newWorkspace, ...previous]);
+                setSelectedProjectId(newWorkspace.project.id);
+                setActiveStage(newWorkspace.project.status);
+                setCommandDraft(newWorkspace.project.brief);
+                setBanner('已创建新项目，仍使用原始 UI 骨架。');
+              });
+            }}
+            className="mt-7 flex w-full flex-col items-center gap-2 rounded-[18px] px-2 py-3 text-center text-[#8f8376] transition hover:bg-white/5 hover:text-[#d7c4af]"
+          >
+            <Plus className="h-4.5 w-4.5" />
+            <span className="text-[9px] leading-4">新建项目</span>
+          </button>
+        </aside>
+
+        <main className="relative overflow-hidden bg-[linear-gradient(to_right,rgba(197,183,165,0.16)_1px,transparent_1px),linear-gradient(to_bottom,rgba(197,183,165,0.16)_1px,transparent_1px)] bg-[size:28px_28px]">
+          <div className="mx-auto flex h-full w-full max-w-[1088px] flex-col px-10 pb-8 pt-8">
+            <div className="flex items-start justify-between gap-6">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.26em] text-stone-500">Leads / 项目列表</p>
-                <h2 className="mt-2 text-xl font-semibold tracking-tight text-stone-950">一个项目，一条主流程</h2>
+                <div className="flex items-end gap-3">
+                  <h1 className="text-[39px] font-semibold tracking-[-0.06em] text-[#2d251f]">INFINITY <span className="text-[#ad7a43]">SPATIAL</span></h1>
+                </div>
+                <p className="mt-1.5 text-[9px] font-semibold uppercase tracking-[0.42em] text-[#87786c]">Generative Design & Financial OS</p>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  const newWorkspace = createNewWorkspace();
-                  startTransition(() => {
-                    setWorkspaces((previous) => [newWorkspace, ...previous]);
-                    setSelectedProjectId(newWorkspace.project.id);
-                    setActiveStage(newWorkspace.project.status);
-                    setBanner('已创建新项目，请先补齐 intake 资料。');
-                  });
-                }}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-[#8c6239] text-white transition hover:bg-[#744f2f]"
+                onClick={() => setPipelineHalted((value) => !value)}
+                className={cn(
+                  'mt-2 inline-flex items-center gap-2 rounded-[16px] border px-5 py-3 text-[13px] font-semibold shadow-sm transition',
+                  pipelineHalted
+                    ? 'border-rose-200 bg-rose-50 text-rose-700'
+                    : 'border-[#e7dfd4] bg-white text-[#5f5146] hover:border-[#d8c8b6]',
+                )}
               >
-                <Plus className="h-5 w-5" />
+                <PauseCircle className="h-4 w-4" />
+                {pipelineHalted ? 'RESUME PIPELINE' : 'HALT PIPELINE'}
               </button>
             </div>
 
-            <div className="mt-5 flex flex-wrap gap-2">
-              {FILTERS.map((filter) => (
-                <button
-                  key={filter.key}
-                  type="button"
-                  onClick={() => setProjectFilter(filter.key)}
-                  className={cn(
-                    'rounded-full border px-3 py-1.5 text-xs font-semibold transition',
-                    projectFilter === filter.key
-                      ? 'border-[#8c6239]/35 bg-[#efe2d4] text-[#8c6239]'
-                      : 'border-stone-200 bg-white text-stone-500 hover:border-[#d7c2a8]',
-                  )}
-                >
-                  {filter.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-5 space-y-3">
-              {visibleWorkspaces.map((workspace) => (
-                <button
-                  key={workspace.project.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedProjectId(workspace.project.id);
-                    setActiveStage(workspace.project.status);
-                  }}
-                  className={cn(
-                    'w-full rounded-[26px] border p-4 text-left transition',
-                    workspace.project.id === selectedWorkspace.project.id
-                      ? 'border-[#8c6239]/35 bg-white shadow-[0_18px_40px_rgba(39,33,28,0.08)]'
-                      : 'border-stone-200/90 bg-white/70 hover:border-[#d3bea3] hover:bg-white',
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-stone-900">{workspace.project.name}</p>
-                      <p className="mt-1 text-xs text-stone-500">
-                        {workspace.project.clientProfile.name} · {workspace.project.siteInfo.city} {workspace.project.siteInfo.district}
-                      </p>
-                    </div>
-                    <ChevronRight className="h-4 w-4 text-stone-400" />
-                  </div>
-                  <div className="mt-4 flex items-center justify-between text-xs text-stone-500">
-                    <span>{STAGE_LABELS[workspace.project.status]}</span>
-                    <span>{formatBudgetRange(workspace.project)}</span>
-                  </div>
-                  <div className="mt-3 h-2 rounded-full bg-stone-100">
-                    <div
-                      className="h-2 rounded-full bg-[#8c6239]"
-                      style={{ width: `${(STAGE_ORDER.indexOf(workspace.project.status) + 1) * 14}%` }}
-                    />
-                  </div>
-                </button>
-              ))}
-            </div>
-          </aside>
-
-          <main className="min-h-0 space-y-5">
-            <section className="rounded-[34px] border border-white/70 bg-[rgba(255,251,245,0.88)] p-5 shadow-[0_24px_70px_rgba(39,33,28,0.08)] backdrop-blur lg:p-6">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div className="mt-8 max-w-[814px] rounded-[28px] border border-[#4a3d32] bg-[#352c25] px-6 py-5 shadow-[0_20px_48px_rgba(53,40,28,0.22)]">
+              <div className="flex items-center justify-between gap-4">
                 <div>
-                  <div className="inline-flex items-center gap-2 rounded-full bg-stone-100 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.24em] text-stone-600">
-                    <Building2 className="h-3.5 w-3.5" />
-                    当前项目工作区
-                  </div>
-                  <h2 className="mt-4 text-3xl font-semibold tracking-tight text-stone-950">{selectedWorkspace.project.name}</h2>
-                  <p className="mt-2 text-sm leading-7 text-stone-600">
-                    {selectedWorkspace.project.clientProfile.name} · {selectedWorkspace.project.siteInfo.city} {selectedWorkspace.project.siteInfo.district} ·{' '}
-                    {selectedWorkspace.project.siteInfo.areaLabel} · {selectedWorkspace.project.siteInfo.siteType}
-                  </p>
+                  <p className="text-[13px] font-semibold tracking-[0.08em] text-[#f0d9bf]">空间意图汇编器</p>
                 </div>
-                <div className="rounded-[26px] border border-[#e4d8c8] bg-[#fbf7f1] px-5 py-4 text-sm text-stone-600 lg:max-w-lg">
-                  <div className="flex items-center gap-2 font-semibold text-stone-800">
-                    <MapPinned className="h-4 w-4 text-[#8c6239]" />
-                    项目 brief
-                  </div>
-                  <p className="mt-2 leading-7">{selectedWorkspace.project.brief}</p>
+                <span className="rounded-full bg-[#4b3c2d] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.24em] text-[#d1ab7c]">
+                  OMNI-ROUTER AI
+                </span>
+              </div>
+
+              <div className="mt-4 flex flex-col gap-4 xl:flex-row xl:items-center">
+                <textarea
+                  value={commandDraft}
+                  onChange={(event) => setCommandDraft(event.target.value)}
+                  placeholder="e.g. 客户上传了毛坯平面图、庭院照片和参考图，请先生成三套风格小样，再进入深化执行。"
+                  className="h-[62px] flex-1 resize-none rounded-[18px] border border-[#544438] bg-[#2c241f] px-5 py-4 text-sm leading-7 text-[#f0e1d2] outline-none transition placeholder:text-[#857567] focus:border-[#b7885e] focus:ring-4 focus:ring-[#b7885e]/15"
+                />
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={handlePrimaryAction}
+                  className={cn(
+                    'inline-flex h-[62px] min-w-[154px] items-center justify-center gap-2 rounded-[18px] px-6 text-sm font-semibold transition',
+                    disabled
+                      ? 'cursor-not-allowed bg-[#6c5a4c] text-[#c7b9a9]'
+                      : 'bg-[#b78855] text-white shadow-[0_16px_32px_rgba(183,136,85,0.24)] hover:bg-[#a47748]',
+                  )}
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {busyLabel ?? getActionLabel(selectedWorkspace, activeStage)}
+                </button>
+              </div>
+
+              <p className="mt-3 text-[10px] uppercase tracking-[0.24em] text-[#8d7e71]">
+                {selectedWorkspace.project.name} · {approvedStyle?.title ?? 'STYLE PENDING'} · {selectedMasterPreset ? `MASTER ${selectedMasterPreset.name}` : 'STANDARD MODE'} · {selectedWorkspace.version}
+              </p>
+            </div>
+
+            <div className="mt-8 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+              <MetricCard title="CLIENT HARD CAP" value={formatMoney(hardCap)} tone="neutral" />
+              <MetricCard title="EST. BOM COST" value={formatMoney(estimatedBom)} tone={estimatedBom === 0 ? 'neutral' : 'warm'} />
+              <MetricCard title="PROJECTED MARGIN" value={formatMoney(projectedMargin)} tone={projectedMargin > 0 ? 'good' : 'warn'} />
+              <MetricCard title="COMPUTE SPEND" value={`$${computeSpendValue.toFixed(2)}`} tone="warm" />
+            </div>
+
+            <div className="mt-9">
+              <div className="flex items-center justify-between gap-4">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.34em] text-[#9f9487]">System Node Matrix（节点流图谱）</p>
+                <div className="flex flex-wrap gap-2">
+                  {workspaces.map((workspace) => (
+                    <button
+                      key={workspace.project.id}
+                      type="button"
+                      onClick={() => setSelectedProjectId(workspace.project.id)}
+                      className={cn(
+                        'rounded-full border px-3 py-1.5 text-[11px] font-semibold transition',
+                        workspace.project.id === selectedWorkspace.project.id
+                          ? 'border-[#c4a17a] bg-[#f7efe3] text-[#8c643c]'
+                          : 'border-[#e8dfd4] bg-white/80 text-[#85796d] hover:border-[#d4b48d]',
+                      )}
+                    >
+                      {workspace.project.name}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <div className="mt-6 grid gap-3 xl:grid-cols-7">
-                {STAGE_ORDER.map((stage) => {
-                  const Icon = STAGE_ICONS[stage];
-                  const step = selectedWorkspace.workflowSteps.find((item) => item.key === stage);
-                  const isActive = activeStage === stage;
+              <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {NODE_MATRIX.map((node) => {
+                  const step = selectedWorkspace.workflowSteps.find((item) => item.key === node.key);
+                  const mappedTask =
+                    node.key === 'execution'
+                      ? selectedWorkspace.executionPlan?.tasks.find((task) => task.key === 'render' || task.key === 'video')
+                      : node.key === 'review'
+                      ? selectedWorkspace.executionPlan?.tasks.find((task) => task.key === 'budget')
+                      : node.key === 'delivery'
+                      ? selectedWorkspace.executionPlan?.tasks.find((task) => task.key === 'compliance')
+                      : undefined;
+                  const chip = mappedTask ? taskChip(mappedTask) : workflowChip(step);
 
                   return (
                     <button
-                      key={stage}
+                      key={node.title}
                       type="button"
-                      onClick={() => setActiveStage(stage)}
+                      onClick={() => setActiveStage(stageFromNodeKey(node.key))}
                       className={cn(
-                        'rounded-[24px] border p-4 text-left transition',
-                        isActive
-                          ? 'border-[#8c6239]/35 bg-[#f9f1e7] shadow-[0_16px_32px_rgba(39,33,28,0.06)]'
-                          : 'border-stone-200 bg-white hover:border-[#d6c2a7]',
+                        'min-h-[168px] rounded-[28px] border bg-white/62 p-5 text-left shadow-[0_8px_20px_rgba(60,46,33,0.02)] transition',
+                        activeStage === stageFromNodeKey(node.key)
+                          ? 'border-[#d0b08a] bg-white shadow-[0_14px_30px_rgba(60,46,33,0.05)]'
+                          : 'border-[#f1e8de] hover:border-[#dac0a2] hover:bg-white',
                       )}
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className={cn(
-                          'flex h-10 w-10 items-center justify-center rounded-2xl',
-                          isActive ? 'bg-[#8c6239] text-white' : 'bg-[#f3ede4] text-[#8c6239]',
-                        )}>
-                          <Icon className="h-5 w-5" />
-                        </div>
-                        <span className={cn('rounded-full border px-2 py-0.5 text-[10px] font-semibold', step ? stageStatusClass(step.status) : '')}>
-                          {step ? stageStatusLabel(step.status) : '待建'}
-                        </span>
+                      <p className="text-sm font-semibold text-[#5d4f43]">{node.title}</p>
+                      <p className="mt-2 text-xs uppercase tracking-[0.18em] text-[#b1a396]">{node.subtitle}</p>
+                      <div className={cn('mt-6 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-semibold', chip.className)}>
+                        <CircleDot className="h-3.5 w-3.5" />
+                        {chip.label}
                       </div>
-                      <p className="mt-4 text-sm font-semibold text-stone-900">{STAGE_LABELS[stage]}</p>
-                      <p className="mt-1 text-xs text-stone-500">{step?.owner ?? '待分派'}</p>
+                      {activeStage === stageFromNodeKey(node.key) ? (
+                        <p className="mt-4 text-[13px] leading-6 text-[#8a7d70]">{step?.summary ?? '等待上游节点释放输入。'}</p>
+                      ) : null}
                     </button>
                   );
                 })}
               </div>
-            </section>
+            </div>
 
-            {renderActiveStage(selectedWorkspace)}
-          </main>
+            <div className="mt-7">
+              {renderDetailBoard(selectedWorkspace)}
+            </div>
+          </div>
+        </main>
 
-          <aside className="min-h-0 space-y-5">
-            <SectionCard
-              title="运营视图"
-              eyebrow="版本 / 审阅 / 责任"
-              description="这里固定放项目总控最关心的信息：负责人、最新输入、版本、输出和回退原因。"
-            >
-              <div className="space-y-3">
-                {selectedWorkspace.workflowSteps.map((step) => {
-                  const Icon = STAGE_ICONS[step.key];
-                  return (
-                    <div key={step.key} className="rounded-[26px] border border-stone-200 bg-white p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3">
-                          <div className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-2xl bg-[#f3ede4] text-[#8c6239]">
-                            <Icon className="h-5 w-5" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <p className="text-sm font-semibold text-stone-900">{step.title}</p>
-                              <span className={cn('rounded-full border px-2 py-0.5 text-[10px] font-semibold', stageStatusClass(step.status))}>
-                                {stageStatusLabel(step.status)}
-                              </span>
-                            </div>
-                            <p className="mt-1 text-xs text-stone-500">{step.owner}</p>
-                          </div>
-                        </div>
-                        <span className={cn('text-xs font-semibold', reviewStatusClass(step.reviewStatus))}>
-                          {reviewStatusLabel(step.reviewStatus)}
-                        </span>
-                      </div>
-                      <div className="mt-4 grid gap-3">
-                        <InfoRow label="最近输入" value={step.latestInputSource} />
-                        <InfoRow label="版本" value={step.version} />
-                        <InfoRow label="输出" value={step.outputs.length > 0 ? step.outputs.join(' / ') : '等待上游结果'} />
-                        <InfoRow label="复盘" value={step.rollbackReason ?? step.retrospective} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </SectionCard>
-
-            <SectionCard
-              title="最近 API 动作"
-              eyebrow="Mock API Journal"
-              description="前端内存态已经按既定接口面组织，后续接真实后端时可以沿用这套动作切面。"
-            >
-              <div className="space-y-3">
-                {selectedWorkspace.apiJournal.length > 0 ? selectedWorkspace.apiJournal.slice(0, 5).map((item) => (
-                  <div key={`${item.endpoint}-${item.version}`} className="rounded-[24px] border border-stone-200 bg-white px-4 py-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold text-stone-900">{item.method} {item.endpoint}</p>
-                        <p className="mt-1 text-xs text-stone-500">version {item.version} · {STAGE_LABELS[item.projectStatus]}</p>
-                      </div>
-                      <span className={cn(
-                        'rounded-full px-3 py-1 text-[11px] font-semibold',
-                        item.requiresHumanReview ? 'bg-[#efe2d4] text-[#8c6239]' : 'bg-stone-100 text-stone-500',
-                      )}>
-                        {item.requiresHumanReview ? '需人工复核' : '自动推进'}
-                      </span>
-                    </div>
-                    <p className="mt-3 text-sm leading-6 text-stone-600">{item.message}</p>
+        <aside className="border-l border-[#ece4da] bg-[#fbf8f3]">
+          <div className="flex h-full flex-col">
+            <div className="border-b border-[#efe7dd] px-5 py-6">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Bot className="h-4 w-4 text-[#9d7244]" />
+                    <p className="text-[15px] font-semibold tracking-[0.18em] text-[#3e3329]">DIRECT LINK</p>
                   </div>
-                )) : (
-                  <EmptyState title="还没有动作记录" description="开始推进当前项目后，这里会实时记录 mock API 的返回。" compact />
-                )}
-              </div>
-            </SectionCard>
-
-            <SectionCard
-              title="活动流"
-              eyebrow="项目动态"
-              description="帮助团队快速理解当前项目最近发生了什么。"
-            >
-              <div className="space-y-3">
-                {selectedWorkspace.activityFeed.slice(0, 6).map((item) => (
-                  <div key={item.id} className="rounded-[24px] border border-stone-200 bg-white px-4 py-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="text-sm font-semibold text-stone-900">{item.label}</p>
-                      <span className={cn(
-                        'text-xs font-semibold',
-                        item.tone === 'good' ? 'text-[#47603f]' : item.tone === 'warn' ? 'text-rose-700' : 'text-stone-500',
-                      )}>
-                        {item.time}
-                      </span>
+                  <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.28em] text-[#a99b8d]">Natural AI Agents</p>
+                </div>
+                <div className="flex -space-x-2">
+                  {['总', '控', '渲', '算', '审', '提'].map((token) => (
+                    <div key={token} className="flex h-6 w-6 items-center justify-center rounded-full border border-white bg-[#f4ede4] text-[9px] font-semibold text-[#8b6a45]">
+                      {token}
                     </div>
-                    <p className="mt-2 text-sm leading-6 text-stone-600">{item.detail}</p>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </SectionCard>
-          </aside>
-        </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-5">
+              <SidebarBlock title="设计总监 Director">
+                <div className="rounded-[22px] border border-[#e4d8c9] bg-white p-4 shadow-[0_8px_24px_rgba(60,46,33,0.04)]">
+                  <p className="text-sm leading-7 text-[#4d4035]">{getDirectorMessage(selectedWorkspace, activeStage)}</p>
+                </div>
+              </SidebarBlock>
+
+              <div className="mt-6 flex flex-wrap gap-2">
+                <SmallChip label={STAGE_META[activeStage].title} active />
+                <SmallChip label={selectedWorkspace.version} />
+                <SmallChip label={approvedStyle?.title ?? 'STYLE PENDING'} />
+              </div>
+
+              <div className="mt-6 rounded-[22px] border border-[#ece2d7] bg-white/72 px-4 py-4">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#a69788]">当前负责人链路</p>
+                <p className="mt-3 text-sm leading-7 text-[#4d4035]">{`${currentStep?.owner ?? '待分派'} / ${currentStep?.reviewer ?? '待复核'}`}</p>
+              </div>
+            </div>
+
+            <div className="border-t border-[#efe7dd] px-5 py-5">
+              <div className="rounded-[24px] border border-[#e4d8c9] bg-white p-4 shadow-[0_12px_28px_rgba(60,46,33,0.05)]">
+                <textarea
+                  value={directorDraft}
+                  onChange={(event) => setDirectorDraft(event.target.value)}
+                  placeholder="向设计师或运营链路补充新指令（e.g. 调高木作比例 / 把反馈写入 revision）..."
+                  className="h-22 w-full resize-none bg-transparent text-sm leading-7 text-[#4b3f34] outline-none placeholder:text-[#b2a497]"
+                />
+                <div className="mt-3 flex items-center justify-between">
+                  <button type="button" className="rounded-full p-2 text-[#b49f8c] transition hover:bg-[#f7f1e8]">
+                    <Mic className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDirectorSend}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#d8c8b5] text-white transition hover:bg-[#c3af96]"
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
     </div>
-  );
-}
-
-function SectionCard({
-  title,
-  eyebrow,
-  description,
-  action,
-  children,
-}: {
-  title: string;
-  eyebrow: string;
-  description: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="rounded-[34px] border border-white/70 bg-[rgba(255,251,245,0.88)] p-5 shadow-[0_24px_70px_rgba(39,33,28,0.08)] backdrop-blur lg:p-6">
-      <div className="flex flex-col gap-4 border-b border-stone-200/80 pb-5 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <div className="inline-flex items-center gap-2 rounded-full bg-stone-100 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.24em] text-stone-600">
-            {eyebrow}
-          </div>
-          <h3 className="mt-4 text-2xl font-semibold tracking-tight text-stone-950">{title}</h3>
-          <p className="mt-3 max-w-3xl text-sm leading-7 text-stone-600">{description}</p>
-        </div>
-        {action}
-      </div>
-      <div className="mt-5">{children}</div>
-    </section>
   );
 }
 
 function MetricCard({
-  label,
-  value,
-  icon: Icon,
-  tone,
-}: {
-  label: string;
-  value: string;
-  icon: LucideIcon;
-  tone: 'wood' | 'green' | 'rose' | 'stone';
-}) {
-  const toneClass =
-    tone === 'green'
-      ? 'bg-[#dbe8d4] text-[#47603f]'
-      : tone === 'rose'
-      ? 'bg-rose-100 text-rose-700'
-      : tone === 'wood'
-      ? 'bg-[#efe2d4] text-[#8c6239]'
-      : 'bg-stone-100 text-stone-600';
-
-  return (
-    <div className="rounded-[26px] border border-stone-200/80 bg-white px-5 py-5 shadow-sm">
-      <div className={cn('inline-flex h-10 w-10 items-center justify-center rounded-2xl', toneClass)}>
-        <Icon className="h-5 w-5" />
-      </div>
-      <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.24em] text-stone-500">{label}</p>
-      <p className="mt-2 text-lg font-semibold tracking-tight text-stone-900">{value}</p>
-    </div>
-  );
-}
-
-function InputField({
-  label,
-  value,
-  onChange,
-}: {
-  key?: string;
-  label: string;
-  value: string;
-  onChange: (event: ChangeEvent<HTMLInputElement>) => void;
-}) {
-  return (
-    <label className="block">
-      <span className="text-xs font-semibold uppercase tracking-[0.22em] text-stone-500">{label}</span>
-      <input
-        value={value}
-        onChange={onChange}
-        className="mt-2 h-12 w-full rounded-2xl border border-stone-200 bg-white px-4 text-sm text-stone-700 outline-none transition focus:border-[#8c6239] focus:ring-4 focus:ring-[#8c6239]/10"
-      />
-    </label>
-  );
-}
-
-function SelectField({
-  label,
-  value,
-  onChange,
-  options,
-}: {
-  label: string;
-  value: string;
-  onChange: (event: ChangeEvent<HTMLSelectElement>) => void;
-  options: Array<{ value: string; label: string }>;
-}) {
-  return (
-    <label className="block">
-      <span className="text-xs font-semibold uppercase tracking-[0.22em] text-stone-500">{label}</span>
-      <select
-        value={value}
-        onChange={onChange}
-        className="mt-2 h-12 w-full rounded-2xl border border-stone-200 bg-white px-4 text-sm text-stone-700 outline-none transition focus:border-[#8c6239] focus:ring-4 focus:ring-[#8c6239]/10"
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function MasterPresetCard({
-  preset,
-  selected,
-  onSelect,
-}: {
-  key?: string;
-  preset: MasterPreset;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={cn(
-        'rounded-[26px] border p-5 text-left transition',
-        selected ? 'border-[#8c6239]/35 bg-[#f8f0e6]' : 'border-stone-200 bg-white hover:border-[#d8c2a6]',
-      )}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-base font-semibold text-stone-900">{preset.name}</p>
-          <p className="mt-1 text-xs text-stone-500">{preset.era}</p>
-        </div>
-        <span className={cn('rounded-full px-3 py-1 text-[11px] font-semibold', selected ? 'bg-[#8c6239] text-white' : 'bg-stone-100 text-stone-500')}>
-          {selected ? '已启用' : '可选择'}
-        </span>
-      </div>
-      <p className="mt-3 text-sm leading-6 text-stone-600">适合 {preset.bestFor}</p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {preset.principles.map((principle) => (
-          <span key={principle} className="rounded-full bg-[#fbf7f1] px-3 py-1 text-xs text-stone-600">
-            {principle}
-          </span>
-        ))}
-      </div>
-      <p className="mt-4 text-sm leading-6 text-stone-500">{preset.copyRestrictions}</p>
-    </button>
-  );
-}
-
-function PlanOptionCard({
-  option,
-  selected,
-  onSelect,
-}: {
-  key?: string;
-  option: PlanOption;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={cn(
-        'rounded-[28px] border p-5 text-left transition',
-        selected ? 'border-[#8c6239]/35 bg-[#f8f0e6] shadow-[0_18px_40px_rgba(39,33,28,0.06)]' : 'border-stone-200 bg-white hover:border-[#d8c2a6]',
-      )}
-    >
-      {option.previewImageUrl ? (
-        <img
-          src={option.previewImageUrl}
-          alt={option.title}
-          className="h-44 w-full rounded-[24px] object-cover"
-        />
-      ) : (
-        <div className="rounded-[24px] bg-[linear-gradient(135deg,#f3ebdd_0%,#d9c1a3_50%,#6e7664_100%)] px-4 py-8 text-white">
-          <p className="text-xs uppercase tracking-[0.22em] text-white/80">Style MVP</p>
-          <h4 className="mt-2 text-xl font-semibold tracking-tight">{option.title}</h4>
-        </div>
-      )}
-      <p className="mt-4 text-sm leading-6 text-stone-600">{option.narrative}</p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {option.previewImages.map((preview) => (
-          <span key={preview} className="rounded-full bg-[#fbf7f1] px-3 py-1 text-xs text-stone-600">
-            {preview}
-          </span>
-        ))}
-      </div>
-      <div className="mt-4 flex items-center justify-between text-sm">
-        <span className="font-medium text-stone-800">{option.estimatedBudgetBand}</span>
-        <span className={cn(
-          'rounded-full px-3 py-1 text-[11px] font-semibold',
-          selected ? 'bg-[#8c6239] text-white' : 'bg-stone-100 text-stone-500',
-        )}>
-          {selected ? '已选中' : '点击预览'}
-        </span>
-      </div>
-    </button>
-  );
-}
-
-function ModelRouteCard({ route }: { key?: string; route: ModelAssignment }) {
-  const modalityIcon =
-    route.modality === 'text'
-      ? Bot
-      : route.modality === 'image'
-      ? Image
-      : Film;
-  const Icon = modalityIcon;
-
-  return (
-    <div className="rounded-[26px] border border-stone-200 bg-white p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#f3ede4] text-[#8c6239]">
-            <Icon className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="text-sm font-semibold text-stone-900">{route.title}</p>
-            <p className="mt-1 text-xs text-stone-500">{route.primaryModel}</p>
-          </div>
-        </div>
-        <span className={cn(
-          'rounded-full px-3 py-1 text-[11px] font-semibold',
-          route.qualityTier === 'final' ? 'bg-[#dbe8d4] text-[#47603f]' :
-          route.qualityTier === 'review' ? 'bg-[#efe2d4] text-[#8c6239]' :
-          'bg-stone-100 text-stone-500',
-        )}>
-          {route.qualityTier}
-        </span>
-      </div>
-      <div className="mt-4 grid gap-2 text-sm text-stone-600">
-        <InfoRow label="Fallback" value={route.fallbackModel ?? '无'} />
-        <InfoRow label="输出" value={route.outputFormat} />
-        <InfoRow label="审批" value={route.approvalRequired ? '需要人工确认' : '可自动推进'} />
-      </div>
-    </div>
-  );
-}
-
-function BulletPanel({
   title,
-  bullets,
+  value,
   tone,
 }: {
+  key?: string;
   title: string;
-  bullets: string[];
-  tone: 'good' | 'warn';
+  value: string;
+  tone: 'neutral' | 'warm' | 'good' | 'warn';
 }) {
+  const color = tone === 'good' ? 'text-[#6b8b63]' : tone === 'warn' ? 'text-[#aa6a48]' : tone === 'warm' ? 'text-[#9b7348]' : 'text-[#5f5146]';
+
   return (
-    <div className={cn(
-      'rounded-[26px] border p-5',
-      tone === 'good' ? 'border-[#d7e4cf] bg-[#f5fbf2]' : 'border-[#ead6bf] bg-[#fbf6ef]',
-    )}>
-      <p className={cn('text-xs font-semibold uppercase tracking-[0.22em]', tone === 'good' ? 'text-[#47603f]' : 'text-[#8c6239]')}>
-        {title}
-      </p>
-      <div className="mt-4 space-y-3">
-        {bullets.map((bullet) => (
-          <div key={bullet} className="flex items-start gap-3 text-sm leading-6 text-stone-700">
-            <span className={cn('mt-2 h-2 w-2 rounded-full', tone === 'good' ? 'bg-[#47603f]' : 'bg-[#8c6239]')} />
-            <span>{bullet}</span>
-          </div>
-        ))}
-      </div>
+    <div className="min-h-[134px] rounded-[26px] border border-[#ebe1d5] bg-white/88 px-6 py-6 shadow-[0_12px_24px_rgba(60,46,33,0.03)]">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-[#b0a294]">{title}</p>
+      <p className={cn('mt-6 text-[40px] font-light tracking-[-0.05em]', color)}>{value}</p>
     </div>
   );
 }
 
-function EmptyState({
+function PanelCard({
   title,
-  description,
+  subtitle,
+  action,
+  children,
+}: {
+  key?: string;
+  title: string;
+  subtitle: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-[28px] border border-[#ece3d9] bg-white/68 p-4 shadow-[0_12px_28px_rgba(60,46,33,0.035)] backdrop-blur">
+      <div className="flex flex-col gap-4 border-b border-[#f0e8de] pb-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="text-[13px] font-semibold tracking-[0.08em] text-[#5f5146]">{title}</p>
+          <p className="mt-2 text-[13px] leading-6 text-[#8b7d71]">{subtitle}</p>
+        </div>
+        {action}
+      </div>
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+function SidebarBlock({ title, children }: { key?: string; title: string; children: ReactNode }) {
+  return (
+    <section className="mb-5">
+      <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.24em] text-[#a69788]">{title}</p>
+      {children}
+    </section>
+  );
+}
+
+function MiniInfo({ title, value }: { key?: string; title: string; value: string }) {
+  return (
+    <div className="rounded-[20px] border border-[#e7ddd1] bg-white px-4 py-4">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#a69788]">{title}</p>
+      <p className="mt-2 text-sm leading-6 text-[#4d4035]">{value}</p>
+    </div>
+  );
+}
+
+function DataCard({
+  title,
+  value,
   compact = false,
 }: {
+  key?: string;
   title: string;
-  description: string;
+  value: string;
   compact?: boolean;
 }) {
   return (
-    <div className={cn(
-      'rounded-[28px] border border-dashed border-[#d8c2a6] bg-[#fcf8f2] text-center',
-      compact ? 'px-4 py-6' : 'px-6 py-10',
-    )}>
-      <Compass className="mx-auto h-8 w-8 text-[#8c6239]" />
-      <p className="mt-3 text-base font-semibold text-stone-800">{title}</p>
-      <p className="mt-2 text-sm leading-6 text-stone-600">{description}</p>
+    <div className={cn('rounded-[22px] border border-[#ebe2d6] bg-white', compact ? 'px-4 py-4' : 'px-5 py-5')}>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.26em] text-[#a89a8b]">{title}</p>
+      <p className="mt-3 text-sm font-semibold leading-6 text-[#4c4035]">{value}</p>
     </div>
   );
 }
 
-function InfoList({ items }: { items: Array<{ label: string; value: string }> }) {
+function TagCluster({ tags }: { key?: string; tags: string[] }) {
   return (
-    <div className="rounded-[26px] border border-stone-200 bg-white p-5">
-      <div className="space-y-3">
-        {items.map((item) => (
-          <InfoRow key={item.label} label={item.label} value={item.value} />
+    <div className="rounded-[22px] border border-[#ebe2d6] bg-white px-4 py-4">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.26em] text-[#a89a8b]">Linked Outputs</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {tags.map((tag) => (
+          <span key={tag} className="rounded-full bg-[#f7f1e8] px-3 py-1 text-xs text-[#7c6f63]">
+            {tag}
+          </span>
         ))}
       </div>
     </div>
   );
 }
 
-function InfoRow({ label, value }: { key?: string; label: string; value: string }) {
+function DeliverablePreview({
+  deliverable,
+  compact = false,
+}: {
+  key?: string;
+  deliverable: DeliverableAsset;
+  compact?: boolean;
+}) {
   return (
-    <div className="flex items-start justify-between gap-4 text-sm">
-      <span className="text-stone-500">{label}</span>
-      <span className="text-right font-medium text-stone-800">{value}</span>
+    <div className="rounded-[22px] border border-[#ebe2d6] bg-white p-4">
+      {deliverable.previewUrl && deliverable.previewMimeType?.startsWith('image/') && (
+        <img
+          src={deliverable.previewUrl}
+          alt={deliverable.title}
+          className={cn('w-full rounded-[16px] object-cover', compact ? 'h-36' : 'h-48')}
+        />
+      )}
+      {deliverable.previewUrl && deliverable.previewMimeType?.startsWith('video/') && (
+        <video
+          src={deliverable.previewUrl}
+          controls
+          className={cn('w-full rounded-[16px] bg-stone-100 object-cover', compact ? 'h-36' : 'h-48')}
+        />
+      )}
+      <p className="mt-3 text-sm font-semibold text-[#4c4035]">{deliverable.title}</p>
+      {!compact && <p className="mt-2 text-sm leading-6 text-[#807266]">{deliverable.summary}</p>}
     </div>
+  );
+}
+
+function EmptyHint({ text }: { text: string }) {
+  return (
+    <div className="rounded-[24px] border border-dashed border-[#dccab5] bg-[#faf6ef] px-5 py-8 text-sm leading-7 text-[#8a7d70]">
+      {text}
+    </div>
+  );
+}
+
+function SmallChip({ label, active = false }: { key?: string; label: string; active?: boolean }) {
+  return (
+    <span className={cn(
+      'rounded-full border px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.24em]',
+      active ? 'border-[#c79a6b] bg-[#f4eadf] text-[#9c6f42]' : 'border-[#5a4b3e] bg-[#2d241f] text-[#b5a492]',
+    )}>
+      {label}
+    </span>
   );
 }
 
